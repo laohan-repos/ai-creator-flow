@@ -1,3 +1,4 @@
+import { storeGeneratedImage } from "../../../lib/media-storage";
 import { NextResponse } from "next/server";
 import { getApiKey, getCapabilityConfig } from "../../../lib/model-config";
 import { apiUrl } from "../../../lib/api-url";
@@ -48,7 +49,7 @@ export async function POST(request: Request) {
     const imageResult = Array.isArray(payload.data) ? payload.data[0] : undefined;
     const imageUrl = imageResult?.b64_json ? `data:image/png;base64,${imageResult.b64_json}` : imageResult?.url || (!Array.isArray(payload.data) ? payload.data?.image_urls?.[0] : undefined);
     if (!imageUrl) throw new Error("图片模型未返回图片");
-    return NextResponse.json({ imageUrl, mode: "ai", safetyAdjusted });
+    return NextResponse.json({ imageUrl: await storeGeneratedImage(imageUrl), mode: "ai", safetyAdjusted });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "生成图片失败" }, { status: 502 });
   }

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { migrateMedia, moveEmbeddedMedia, readMedia, storeMedia } from "./media-storage";
 import type { Project } from "./types";
 import { upgradeDraftPrompt } from "./draft-prompt";
 
@@ -12,14 +13,15 @@ function database() {
   db.exec("CREATE TABLE IF NOT EXISTS book_projects (id INTEGER PRIMARY KEY AUTOINCREMENT, book_title TEXT NOT NULL, author TEXT, mood TEXT, hook TEXT, summary TEXT, prompt_template TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
   db.exec("CREATE TABLE IF NOT EXISTS project_scenes (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, scene_order INTEGER NOT NULL, heading TEXT NOT NULL, narration TEXT NOT NULL, speed REAL NOT NULL, duration REAL NOT NULL, image_prompt TEXT NOT NULL, image_url TEXT, audio_url TEXT, FOREIGN KEY(project_id) REFERENCES book_projects(id) ON DELETE CASCADE)");
   try { db.exec("ALTER TABLE project_scenes ADD COLUMN image_versions TEXT"); } catch {}
-  db.exec("CREATE TABLE IF NOT EXISTS project_videos (project_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('intro', 'outro')), filename TEXT NOT NULL, mime_type TEXT NOT NULL, file_size INTEGER NOT NULL, duration REAL NOT NULL DEFAULT 0, content BLOB NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(project_id, kind), FOREIGN KEY(project_id) REFERENCES book_projects(id) ON DELETE CASCADE)");
-  db.exec("CREATE TABLE IF NOT EXISTS intro_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, filename TEXT NOT NULL, mime_type TEXT NOT NULL, file_size INTEGER NOT NULL, duration REAL NOT NULL, content BLOB NOT NULL, is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+  db.exec("CREATE TABLE IF NOT EXISTS project_videos (project_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('intro', 'outro')), filename TEXT NOT NULL, mime_type TEXT NOT NULL, file_size INTEGER NOT NULL, duration REAL NOT NULL DEFAULT 0, media_key TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(project_id, kind), FOREIGN KEY(project_id) REFERENCES book_projects(id) ON DELETE CASCADE)");
+  db.exec("CREATE TABLE IF NOT EXISTS intro_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, filename TEXT NOT NULL, mime_type TEXT NOT NULL, file_size INTEGER NOT NULL, duration REAL NOT NULL, media_key TEXT, is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
   try { db.exec("ALTER TABLE project_videos ADD COLUMN duration REAL NOT NULL DEFAULT 0"); } catch {}
   try { db.exec("ALTER TABLE book_projects ADD COLUMN draft_url TEXT"); } catch {}
   try { db.exec("ALTER TABLE book_projects ADD COLUMN draft_prompt TEXT"); } catch {}
   try { db.exec("ALTER TABLE book_projects ADD COLUMN intro_template_id INTEGER"); } catch {}
   try { db.exec("ALTER TABLE book_projects ADD COLUMN background_music_id INTEGER"); } catch {}
   db.exec("CREATE TABLE IF NOT EXISTS project_draft_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, draft_url TEXT NOT NULL, draft_prompt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(project_id) REFERENCES book_projects(id) ON DELETE CASCADE)");
+  migrateMedia(db, true);
   return db;
 }
 
@@ -28,7 +30,7 @@ export async function saveProject(project: Project, promptTemplate: string) {
   const result = db.prepare("INSERT INTO book_projects (book_title, author, mood, hook, summary, prompt_template, intro_template_id, background_music_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(project.bookTitle, project.author, project.mood, project.hook, project.summary, promptTemplate, project.introTemplateId || null, project.backgroundMusicId || null);
   const projectId = Number(result.lastInsertRowid);
   const insertScene = db.prepare("INSERT INTO project_scenes (project_id, scene_order, heading, narration, speed, duration, image_prompt, image_url, image_versions, audio_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-  for (const [index, scene] of project.scenes.entries()) insertScene.run(projectId, index, scene.heading, scene.narration, scene.speed, scene.duration, scene.imagePrompt, scene.imageUrl || null, JSON.stringify(scene.imageVersions || (scene.imageUrl ? [scene.imageUrl] : [])), scene.audioUrl || null);
+  for (const [index, scene] of project.scenes.entries()) insertScene.run(projectId, index, scene.heading, scene.narration, scene.speed, scene.duration, scene.imagePrompt, scene.imageUrl ? moveEmbeddedMedia(scene.imageUrl) : null, JSON.stringify((scene.imageVersions || (scene.imageUrl ? [scene.imageUrl] : [])).map(moveEmbeddedMedia)), scene.audioUrl ? moveEmbeddedMedia(scene.audioUrl) : null);
   db.close();
   return { ...project, id: projectId };
 }
@@ -38,7 +40,7 @@ export async function updateProjectAssets(project: Project) {
   const db = database();
   db.prepare("UPDATE book_projects SET background_music_id = ? WHERE id = ?").run(project.backgroundMusicId || null, project.id);
   const update = db.prepare("UPDATE project_scenes SET heading = ?, narration = ?, speed = ?, duration = ?, image_prompt = ?, image_url = ?, image_versions = ?, audio_url = ? WHERE project_id = ? AND scene_order = ?");
-  for (const [index, scene] of project.scenes.entries()) update.run(scene.heading, scene.narration, scene.speed, scene.duration, scene.imagePrompt, scene.imageUrl || null, JSON.stringify(scene.imageVersions || (scene.imageUrl ? [scene.imageUrl] : [])), scene.audioUrl || null, project.id, index);
+  for (const [index, scene] of project.scenes.entries()) update.run(scene.heading, scene.narration, scene.speed, scene.duration, scene.imagePrompt, scene.imageUrl ? moveEmbeddedMedia(scene.imageUrl) : null, JSON.stringify((scene.imageVersions || (scene.imageUrl ? [scene.imageUrl] : [])).map(moveEmbeddedMedia)), scene.audioUrl ? moveEmbeddedMedia(scene.audioUrl) : null, project.id, index);
   db.close();
 }
 
@@ -88,15 +90,16 @@ export async function getProject(id: number): Promise<Project | undefined> {
 export async function saveProjectVideo(projectId: number, kind: "intro" | "outro", file: File, duration: number) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const db = database();
-  db.prepare("INSERT INTO project_videos (project_id, kind, filename, mime_type, file_size, duration, content, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(project_id, kind) DO UPDATE SET filename = excluded.filename, mime_type = excluded.mime_type, file_size = excluded.file_size, duration = excluded.duration, content = excluded.content, updated_at = CURRENT_TIMESTAMP").run(projectId, kind, file.name, file.type || "video/mp4", bytes.length, duration, bytes);
+  db.prepare("INSERT INTO project_videos (project_id, kind, filename, mime_type, file_size, duration, media_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(project_id, kind) DO UPDATE SET filename = excluded.filename, mime_type = excluded.mime_type, file_size = excluded.file_size, duration = excluded.duration, media_key = excluded.media_key, updated_at = CURRENT_TIMESTAMP").run(projectId, kind, file.name, file.type || "video/mp4", bytes.length, duration, storeMedia(bytes, file.type || "video/mp4"));
   db.close();
 }
 
 export async function getProjectVideo(projectId: number, kind: "intro" | "outro") {
   const db = database();
-  const row = db.prepare("SELECT filename, mime_type AS mimeType, duration, content FROM project_videos WHERE project_id = ? AND kind = ?").get(projectId, kind) as { filename: string; mimeType: string; duration: number; content: Uint8Array } | undefined;
+  const row = db.prepare("SELECT filename, mime_type AS mimeType, duration, media_key FROM project_videos WHERE project_id = ? AND kind = ?").get(projectId, kind) as { filename: string; mimeType: string; duration: number; media_key: string | null } | undefined;
   db.close();
-  return row;
+  const media = row?.media_key ? readMedia(row.media_key) : undefined;
+  return row && media ? { ...row, content: media.content } : undefined;
 }
 
 export async function saveProjectVideoDuration(projectId: number, kind: "intro" | "outro", duration: number) {

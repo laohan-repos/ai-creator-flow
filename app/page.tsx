@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import type { IntroTemplate, Project, Scene } from "../lib/types";
 import { DEFAULT_SCRIPT_PROMPT } from "../lib/script-prompt";
+import { MINIMAX_PRESETS } from "../lib/minimax";
+import { SEEDANCE_BASE_URL, SEEDANCE_MODEL } from "../lib/seedance";
 import { DEFAULT_DRAFT_PROMPT } from "../lib/draft-prompt";
 
 const initial: Project = { bookTitle: "", author: "", mood: "", hook: "", summary: "", scenes: [] };
@@ -11,7 +13,7 @@ type ModelCapability = "image" | "imageEdit" | "multimodal" | "video" | "voice";
 type CapabilityConfig = { provider: "custom" | "minimax"; baseUrl: string; model: string; voiceId: string; apiKeyConfigured: boolean };
 type ProjectListItem = { id: number; bookTitle: string; author: string; mood: string; createdAt: string };
 const capabilityLabels: Record<ModelCapability, string> = { image: "文生图", imageEdit: "图生图", multimodal: "多模态", video: "视频", voice: "语音合成" };
-const capabilityModelPlaceholders: Record<ModelCapability, string> = { image: "例如：gpt-image-2", imageEdit: "例如：gpt-image-2", multimodal: "例如：gpt-5.4", video: "例如：seedance-1-0-pro", voice: "例如：speech-2.8-hd" };
+const capabilityModelPlaceholders: Record<ModelCapability, string> = { image: "例如：gpt-image-2", imageEdit: "例如：gpt-image-2", multimodal: "例如：gpt-5.4", video: SEEDANCE_MODEL, voice: "例如：speech-2.8-hd" };
 const emptyCapability = (): CapabilityConfig => ({ provider: "custom", baseUrl: "", model: "", voiceId: "", apiKeyConfigured: false });
 const BATCH_STEPS = ["准备去重清单", "生成书籍解说脚本", "生成分镜图片", "生成分镜配音", "生成剪映草稿", "完成本条任务"];
 type BatchTask = { index: number; status: "waiting" | "running" | "completed" | "failed"; title?: string; error?: string };
@@ -33,7 +35,7 @@ export default function Home() {
   const [intros, setIntros] = useState<IntroTemplate[]>([]);
   const [backgroundMusic, setBackgroundMusic] = useState<IntroTemplate[]>([]);
   const [generatingDraft, setGeneratingDraft] = useState(false);
-  const [modelConfig, setModelConfig] = useState<Record<ModelCapability, CapabilityConfig>>({ image: emptyCapability(), imageEdit: emptyCapability(), multimodal: emptyCapability(), video: emptyCapability(), voice: { ...emptyCapability(), voiceId: "male-qn-qingse" } });
+  const [modelConfig, setModelConfig] = useState<Record<ModelCapability, CapabilityConfig>>({ image: emptyCapability(), imageEdit: emptyCapability(), multimodal: emptyCapability(), video: { ...emptyCapability(), baseUrl: SEEDANCE_BASE_URL, model: SEEDANCE_MODEL }, voice: { ...emptyCapability(), voiceId: "male-qn-qingse" } });
   const [activeModelTab, setActiveModelTab] = useState<ModelCapability>("image");
   const [selectedStep, setSelectedStep] = useState(1);
   const [imagePromptSceneId, setImagePromptSceneId] = useState<string | null>(null);
@@ -199,6 +201,21 @@ export default function Home() {
       setBatchNotice(`生成失败：${message}`);
     }
     finally { setBatchGenerating(false); }
+  }
+
+  function selectModelProvider(provider: CapabilityConfig["provider"]) {
+    setModelConfig(current => {
+      const config = current[activeModelTab];
+      if (provider === config.provider) return current;
+      const preset = MINIMAX_PRESETS[activeModelTab];
+      const fields = provider === "minimax" ? preset : {
+        baseUrl: config.baseUrl === preset?.baseUrl ? "" : config.baseUrl,
+        model: config.model === preset?.model ? "" : config.model,
+      };
+      return { ...current, [activeModelTab]: { ...config, ...fields, provider } };
+    });
+    setApiKey("");
+    setModelTestNotice("");
   }
 
   async function saveModelConfig() {
@@ -398,10 +415,11 @@ export default function Home() {
           <div className="model-tabs" role="tablist">{(Object.keys(capabilityLabels) as ModelCapability[]).map(capability => <button role="tab" aria-selected={activeModelTab === capability} className={activeModelTab === capability ? "active" : ""} key={capability} onClick={() => { setActiveModelTab(capability); setApiKey(""); setModelTestNotice(""); }}>{capabilityLabels[capability]}<i className={modelConfig[capability].apiKeyConfigured && modelConfig[capability].baseUrl && modelConfig[capability].model ? "ready" : ""} /></button>)}</div>
           <div className="model-tab-panel" role="tabpanel">
             <div className="tab-panel-heading"><div><strong>{activeModelTab === "video" ? "Seedance 视频模型" : `${capabilityLabels[activeModelTab]}模型`}</strong><small>此配置仅供{activeModelTab === "video" ? "Seedance 视频生成" : capabilityLabels[activeModelTab]}能力使用</small></div><span>{modelConfig[activeModelTab].apiKeyConfigured ? "API Key 已保存" : "API Key 未配置"}</span></div>
-            <label>服务类型<select value={modelConfig[activeModelTab].provider} onChange={event => setModelConfig(current => ({ ...current, [activeModelTab]: { ...current[activeModelTab], provider: event.target.value as "custom" | "minimax" } }))}><option value="custom">OpenAI 兼容接口</option><option value="minimax">MiniMax</option></select></label>
-            <label>Base URL<input value={modelConfig[activeModelTab].baseUrl} onChange={event => setModelConfig(current => ({ ...current, [activeModelTab]: { ...current[activeModelTab], baseUrl: event.target.value } }))} placeholder="https://api.example.com/v1" /></label>
-            <label>API Key {modelConfig[activeModelTab].apiKeyConfigured && <em className="key-saved">已保存，留空则保持不变</em>}<input ref={apiKeyInput} type="password" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={modelConfig[activeModelTab].apiKeyConfigured ? "输入新 Key 可替换当前配置" : "请输入此模型的 API Key"} autoComplete="off" /></label>
+            {activeModelTab !== "video" && <label>服务类型<select value={modelConfig[activeModelTab].provider} onChange={event => selectModelProvider(event.target.value === "minimax" ? "minimax" : "custom")}><option value="custom">OpenAI 兼容接口</option>{(MINIMAX_PRESETS[activeModelTab] || modelConfig[activeModelTab].provider === "minimax") && <option value="minimax">MiniMax Token Plan（中国区）</option>}</select></label>}
+            <label>Base URL<input value={modelConfig[activeModelTab].baseUrl} onChange={event => setModelConfig(current => ({ ...current, [activeModelTab]: { ...current[activeModelTab], baseUrl: event.target.value } }))} placeholder={activeModelTab === "video" ? SEEDANCE_BASE_URL : "https://api.example.com/v1"} /></label>
+            <label>API Key {modelConfig[activeModelTab].apiKeyConfigured && <em className="key-saved">已保存，留空则保持不变</em>}<input ref={apiKeyInput} type="password" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={modelConfig[activeModelTab].apiKeyConfigured ? "输入新 Key 可替换当前配置" : modelConfig[activeModelTab].provider === "minimax" ? "请输入 MiniMax Token Plan API Key" : "请输入此模型的 API Key"} autoComplete="off" /></label>
             <label>模型名称<input value={modelConfig[activeModelTab].model} onChange={event => setModelConfig(current => ({ ...current, [activeModelTab]: { ...current[activeModelTab], model: event.target.value } }))} placeholder={capabilityModelPlaceholders[activeModelTab]} /></label>
+            {activeModelTab === "imageEdit" && modelConfig.imageEdit.provider === "minimax" && <small>使用原图中的人物作为参考，按提示词生成新图。</small>}
             {activeModelTab === "voice" && <label>发音人 ID<input value={modelConfig.voice.voiceId} onChange={event => setModelConfig(current => ({ ...current, voice: { ...current.voice, voiceId: event.target.value } }))} placeholder="male-qn-qingse" /></label>}
           </div>
           <div className="config-footer">{modelTestNotice && <p className={`model-test-notice ${modelTestNotice.startsWith("✓") ? "success" : modelTestNotice.startsWith("✕") ? "error" : ""}`} role="status">{modelTestNotice}</p>}<div className="config-actions"><button className="secondary" onClick={() => setConfigOpen(false)}>关闭</button><button className="test-model-button" onClick={testModelConfig} disabled={testingModel}>{testingModel ? "测试中…" : `测试${capabilityLabels[activeModelTab]}模型`}</button><button onClick={saveModelConfig}>保存配置</button></div></div>

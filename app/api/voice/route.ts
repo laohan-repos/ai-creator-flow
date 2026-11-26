@@ -1,3 +1,4 @@
+import { moveEmbeddedMedia } from "../../../lib/media-storage";
 import { NextResponse } from "next/server";
 import { getApiKey, getCapabilityConfig } from "../../../lib/model-config";
 import { probeMediaDuration } from "../../../lib/media-duration";
@@ -29,6 +30,6 @@ export async function POST(request: Request) {
       audio = await synthesize(voiceSpeed);
     }
     if (targetDuration && audio.duration > targetDuration + 0.08) throw new Error(`旁白需要 ${audio.duration.toFixed(2)} 秒，但片头分配给本段只有 ${targetDuration.toFixed(2)} 秒；请缩短口播或更换更长片头`);
-    return NextResponse.json({ audioUrl: `data:audio/mpeg;base64,${Buffer.from(audio.bytes).toString("base64")}`, duration: audio.duration, speed: voiceSpeed });
+    return NextResponse.json({ audioUrl: moveEmbeddedMedia(`data:audio/mpeg;base64,${Buffer.from(audio.bytes).toString("base64")}`), duration: audio.duration, speed: voiceSpeed });
   } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "语音生成失败" }, { status: 502 }); }
 }

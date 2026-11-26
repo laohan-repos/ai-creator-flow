@@ -1,3 +1,4 @@
+import { localMedia } from "./media-storage";
 import { getProject, getProjectVideo, saveDraftUrl, saveProjectVideoDuration } from "./projects";
 import { DEFAULT_DRAFT_PROMPT, upgradeDraftPrompt } from "./draft-prompt";
 import { probeMediaDuration } from "./media-duration";
@@ -83,7 +84,7 @@ async function postApi<T extends Record<string, unknown>>(name: string, payload:
 
 async function audioDuration(url: string, filename: string) {
   const match = url.match(/^data:[^;,]+;base64,(.+)$/s);
-  const content = match ? new Uint8Array(Buffer.from(match[1], "base64")) : new Uint8Array(await (await fetch(url, { signal: AbortSignal.timeout(120000) })).arrayBuffer());
+  const content = localMedia(url)?.content ?? (match ? new Uint8Array(Buffer.from(match[1], "base64")) : new Uint8Array(await (await fetch(url, { signal: AbortSignal.timeout(120000) })).arrayBuffer()));
   return microseconds(await probeMediaDuration(content, filename));
 }
 
@@ -107,7 +108,7 @@ function imageDimensions(content: Uint8Array) {
 async function imageFillScale(url: string) {
   try {
     const encoded = url.match(/^data:[^;,]+;base64,(.+)$/s)?.[1];
-    const content = encoded ? new Uint8Array(Buffer.from(encoded, "base64")) : new Uint8Array(await (await fetch(url, { signal: AbortSignal.timeout(120000) })).arrayBuffer());
+    const content = localMedia(url)?.content ?? (encoded ? new Uint8Array(Buffer.from(encoded, "base64")) : new Uint8Array(await (await fetch(url, { signal: AbortSignal.timeout(120000) })).arrayBuffer()));
     const dimensions = imageDimensions(content);
     if (!dimensions?.width || !dimensions.height) return 1;
     const sourceRatio = dimensions.width / dimensions.height;

@@ -1,3 +1,4 @@
+import { SEEDANCE_FRUIT_TEA_PRESET } from "../../../lib/seedance";
 import { NextResponse } from "next/server";
 import { deleteIntroTemplate, getIntroTemplate, listIntroTemplates, saveIntroTemplate, saveSeedanceTemplate, setDefaultIntro, updateSeedanceTemplate } from "../../../lib/intros";
 import { probeMediaDuration } from "../../../lib/media-duration";
@@ -18,25 +19,33 @@ export async function GET(request: Request) {
   if (!id) return NextResponse.json({ intros: await listIntroTemplates(kind) });
   const intro = await getIntroTemplate(id);
   if (!intro) return NextResponse.json({ error: "片头不存在" }, { status: 404 });
-  if (!intro.content.length) return NextResponse.json({ error: "Seedance 视频仍在生成中" }, { status: 409 });
+  if (!intro.content.length) {
+    const pending = intro.status === "queued" || intro.status === "running";
+    return NextResponse.json({ error: pending ? "Seedance 视频仍在生成中" : "本地素材文件不存在" }, { status: pending ? 409 : 404 });
+  }
   return mediaResponse(request, intro.content, intro.mimeType, intro.filename);
 }
 
 export async function POST(request: Request) {
   if (request.headers.get("content-type")?.includes("application/json")) {
-    const body = await request.json() as { name?: string; kind?: "intro" | "outro"; prompt?: string; duration?: number };
+    const body = await request.json() as { name?: string; kind?: "intro" | "outro"; prompt?: string; duration?: number; preset?: "fruit_tea"; generateAudio?: boolean; resolution?: "480p" | "720p" };
+    if (body.resolution !== undefined && body.resolution !== "480p" && body.resolution !== "720p") {
+      return NextResponse.json({ error: "视频分辨率必须为 480p 或 720p" }, { status: 400 });
+    }
     const kind = assetKind(body.kind) === "outro" ? "outro" : "intro";
-    const prompt = body.prompt?.trim();
-    const duration = Math.min(12, Math.max(2, Math.round(Number(body.duration) || 5)));
+    const preset = body.preset === "fruit_tea" ? SEEDANCE_FRUIT_TEA_PRESET : undefined;
+    const prompt = preset?.prompt ?? body.prompt?.trim();
+    const duration = preset?.payload.duration ?? Math.min(12, Math.max(2, Math.round(Number(body.duration) || 5)));
     if (!prompt) return NextResponse.json({ error: "请输入 Seedance 视频提示词" }, { status: 400 });
     const config = await getCapabilityConfig("video");
     const apiKey = await getApiKey("video");
     if (!config.baseUrl || !config.model || !apiKey) return NextResponse.json({ error: "请先配置 Seedance 视频模型" }, { status: 412 });
+    const payload = preset?.payload ?? { content: [{ type: "text", text: prompt }], ratio: "9:16", duration, resolution: body.resolution ?? "720p", watermark: false, generate_audio: body.generateAudio === true };
     try {
-      const response = await fetch(apiUrl(config.baseUrl, "/contents/generations/tasks"), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model: config.model, content: [{ type: "text", text: prompt }], ratio: "9:16", duration, resolution: "720p", watermark: false, generate_audio: false }) });
+      const response = await fetch(apiUrl(config.baseUrl, "/contents/generations/tasks"), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model: config.model, ...payload }) });
       const data = await response.json() as { id?: string; error?: { message?: string } };
       if (!response.ok || !data.id) throw new Error(data.error?.message || `Seedance 请求失败（HTTP ${response.status}）`);
-      const id = await saveSeedanceTemplate(body.name?.trim() || `${kind === "intro" ? "片头" : "片尾"} ${new Date().toLocaleDateString("zh-CN")}`, kind, prompt, data.id, duration);
+      const id = await saveSeedanceTemplate(body.name?.trim() || preset?.name || `${kind === "intro" ? "片头" : "片尾"} ${new Date().toLocaleDateString("zh-CN")}`, kind, prompt, data.id, duration);
       return NextResponse.json({ id, taskId: data.id, intros: await listIntroTemplates(kind) });
     } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Seedance 任务创建失败" }, { status: 502 }); }
   }

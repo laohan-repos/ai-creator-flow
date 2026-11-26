@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { MINIMAX_PRESETS } from "./minimax";
+import { SEEDANCE_BASE_URL, SEEDANCE_MODEL } from "./seedance";
 
 export const MODEL_CAPABILITIES = ["image", "imageEdit", "multimodal", "video", "voice"] as const;
 export type ModelCapability = typeof MODEL_CAPABILITIES[number];
@@ -15,17 +17,21 @@ const envModel: Record<ModelCapability, string> = {
   image: process.env.AI_IMAGE_MODEL || "",
   imageEdit: process.env.AI_IMAGE_EDIT_MODEL || "",
   multimodal: process.env.AI_TEXT_MODEL || "",
-  video: process.env.AI_VIDEO_MODEL || "",
+  video: process.env.AI_VIDEO_MODEL || SEEDANCE_MODEL,
   voice: process.env.AI_VOICE_MODEL || "",
 };
+
+function environmentKey(capability: ModelCapability) {
+  return capability === "video" ? process.env.ARK_API_KEY : process.env.AI_API_KEY;
+}
 
 function fallback(capability: ModelCapability): CapabilityConfig {
   return {
     provider: "custom",
-    baseUrl: process.env.AI_BASE_URL || "",
+    baseUrl: capability === "video" ? SEEDANCE_BASE_URL : process.env.AI_BASE_URL || "",
     model: envModel[capability],
     voiceId: capability === "voice" ? process.env.AI_VOICE_ID || "male-qn-qingse" : "",
-    apiKeyConfigured: Boolean(process.env.AI_API_KEY),
+    apiKeyConfigured: Boolean(environmentKey(capability)),
   };
 }
 
@@ -43,12 +49,13 @@ export async function getModelConfig(): Promise<ModelConfig> {
   const result = {} as ModelConfig;
   for (const capability of MODEL_CAPABILITIES) {
     const row = rows.find(item => item.capability === capability);
+    const preset = row?.provider === "minimax" ? MINIMAX_PRESETS[capability] : undefined;
     result[capability] = row ? {
       provider: row.provider === "minimax" ? "minimax" : "custom",
-      baseUrl: row.baseUrl,
-      model: row.model,
-      voiceId: row.voiceId || (capability === "voice" ? "male-qn-qingse" : ""),
-      apiKeyConfigured: Boolean(row.api_key),
+      baseUrl: capability === "video" ? row.baseUrl || SEEDANCE_BASE_URL : row.baseUrl || preset?.baseUrl || "",
+      model: capability === "video" ? row.model || envModel.video : row.model || preset?.model || "",
+      voiceId: row.voiceId || preset?.voiceId || (capability === "voice" ? "male-qn-qingse" : ""),
+      apiKeyConfigured: Boolean(row.api_key || (capability === "video" && environmentKey(capability))),
     } : fallback(capability);
   }
   return result;
@@ -62,7 +69,7 @@ export async function getApiKey(capability: ModelCapability) {
   const db = database();
   const row = db.prepare("SELECT api_key FROM model_capability_settings WHERE capability = ?").get(capability) as { api_key?: string } | undefined;
   db.close();
-  return row?.api_key || process.env.AI_API_KEY;
+  return row?.api_key || environmentKey(capability);
 }
 
 export async function saveCapabilityConfig(capability: ModelCapability, value: Omit<CapabilityConfig, "apiKeyConfigured">, apiKey?: string) {
