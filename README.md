@@ -181,13 +181,69 @@ npm run course:check
 
 ## 通过 MCP 使用 CreatorFlow
 
-先运行 `npm run dev`，再从项目目录将本地 MCP 服务注册到 Codex。
+### 启动 CreatorFlow
+
+在项目根目录启动 Web 服务，使用浏览器打开 [本地工作台](http://127.0.0.1:3001/) 确认页面可访问。
 
 ```bash
-codex mcp add creatorflow -- node --experimental-strip-types "$PWD/scripts/creatorflow-mcp.ts"
+npm install
+npm run dev -- --hostname 127.0.0.1 --port 3001
 ```
 
-注册后重新启动 Codex 或新建会话，让客户端加载工具。其他支持 stdio 的客户端也可以用同一条 Node 命令启动服务。本地调试入口为 `npm run mcp`，默认连接 `http://127.0.0.1:3000`。如果开发服务器使用其他端口，在 MCP 客户端中设置 `CREATORFLOW_URL` 指向对应的本机地址。生成类工具可能需要数分钟，请按客户端能力设置工具调用超时。
+保持该终端运行，在另一个终端进入项目根目录，按所用客户端配置 MCP。三个客户端均使用本地 **stdio** 模式，由客户端启动 Node.js 脚本。示例统一使用 3001 端口。如果应用实际运行在其他端口，把 `CREATORFLOW_URL` 改成终端显示的本机地址。未设置此变量时，MCP 默认连接 `http://127.0.0.1:3000`。模型 API Key 在 CreatorFlow 页面或本地环境文件中配置。
+
+### WorkBuddy
+
+打开 WorkBuddy 的 MCP 配置编辑器，或编辑用户级 `~/.workbuddy/mcp.json`。只给当前项目使用时，可放在项目根目录的 `.workbuddy/mcp.json`。将 `creatorflow` 合并到已有的 `mcpServers` 中，保留其他服务。 [WorkBuddy MCP 指南](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide)
+
+```json
+{
+  "mcpServers": {
+    "creatorflow": {
+      "command": "node",
+      "args": [
+        "--experimental-strip-types",
+        "/你的项目目录/CreatorFlow/scripts/creatorflow-mcp.ts"
+      ],
+      "env": {
+        "CREATORFLOW_URL": "http://127.0.0.1:3001"
+      }
+    }
+  }
+}
+```
+
+把脚本路径换成本机绝对路径。路径中有空格时，保留为一个数组元素。若 WorkBuddy 找不到 `node`，将 `command` 换成 Node 可执行文件的绝对路径。保存后按客户端提示启用连接，并在新任务中验证。
+
+### Codex
+
+在项目根目录执行以下命令。示例使用 macOS 或 Linux Shell，`"$PWD/…"` 会展开为当前目录下的绝对路径。
+
+```bash
+codex mcp add creatorflow --env CREATORFLOW_URL=http://127.0.0.1:3001 -- node --experimental-strip-types "$PWD/scripts/creatorflow-mcp.ts"
+codex mcp get creatorflow
+```
+
+注册后新建 Codex 会话，或重启客户端加载工具。 [Codex MCP 文档](https://developers.openai.com/codex/mcp)
+
+### Claude Code
+
+在项目根目录执行以下命令。这里使用 `--scope local`，使配置只在本机的当前项目生效。
+
+```bash
+claude mcp add --env CREATORFLOW_URL=http://127.0.0.1:3001 --transport stdio --scope local creatorflow -- node --experimental-strip-types "$PWD/scripts/creatorflow-mcp.ts"
+claude mcp get creatorflow
+```
+
+在 Claude Code 会话中可用 `/mcp` 查看连接状态。Windows 用户可以把两个 CLI 示例中的脚本参数换成带引号的实际绝对路径。 [Claude Code MCP 文档](https://code.claude.com/docs/en/mcp)
+
+### 验证连接
+
+在所选客户端的新会话中发送：
+
+> 请使用 creatorflow 的 list_projects 列出项目，再用 list_assets 查询可用片头。这里只检查连接。
+
+实际调用成功并返回项目和素材列表即表示接入成功，空列表也是有效结果。若工具提示连接失败，先确认本地 Web 服务仍在运行，再核对端口、Node 路径和脚本路径。生成类调用可能需要数分钟，可按客户端能力调高工具调用超时。
 
 Agent 可以查询及编辑项目、管理素材、检查模型配置和测试连接、生成脚本、生成和编辑分镜图、生成配音，以及生成和管理剪映草稿。模型凭据继续在 CreatorFlow 页面或本地环境文件中配置。Agent 可逐本调用工具完成批量制作，已保存的分镜可在中断后通过项目 ID 查看并继续。删除项目、素材或草稿版本前，Agent 需取得用户明确确认。
 
