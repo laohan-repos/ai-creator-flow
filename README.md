@@ -46,7 +46,7 @@
 | --- | --- |
 | Node.js | 建议使用 22.13 或更高版本，需能直接导入 `node:sqlite` |
 | npm | 安装依赖、启动和构建项目 |
-| FFmpeg / ffprobe | 服务端通过 `ffprobe` 读取真实媒体时长，需加入系统 `PATH` |
+| FFmpeg / ffprobe | 随 `npm install` 安装当前平台的二进制文件。项目直接调用 npm 安装的 ffprobe |
 | 浏览器 | 用于操作本地页面、预览图片与音频 |
 | 外部服务 | 脚本、图片、语音及草稿生成需要相应服务；视频生成和图片编辑按需配置 |
 
@@ -56,7 +56,6 @@
 node --version
 npm --version
 node -e "require('node:sqlite'); console.log('SQLite 可用')"
-ffprobe -version
 ```
 
 ## 快速开始
@@ -70,6 +69,8 @@ npm run dev
 ```
 
 如果已有 `.env.local`，保留原文件。Windows PowerShell 可用 `Copy-Item .env.example .env.local` 完成首次复制。
+
+`npm install` 会一并安装 FFmpeg 和 ffprobe，无需再下载或配置系统 PATH。
 
 打开 [本地应用](http://localhost:3000)，按以下顺序完成首次使用：
 
@@ -173,7 +174,7 @@ npm run course:check
 | 问题 | 排查方向 |
 | --- | --- |
 | 无法导入 `node:sqlite` | 检查启动项目的 Node.js 版本，并运行上面的 SQLite 检查命令 |
-| 提示未安装 ffprobe | 安装 FFmpeg，确认启动应用的终端能够执行 `ffprobe -version` |
+| 提示未安装 ffprobe | 在项目根目录重新运行 `npm install`，确保安装时包含可选依赖 |
 | 页面能打开，生成失败 | 检查对应能力的 Base URL、模型、Key 和接口协议；按能力分别验证 |
 | 提示片头不足或旁白超时 | 换用更长片头、缩短 s0 口播或重新生成配音 |
 | 本地素材能播放，草稿生成失败 | 检查外部服务能否访问素材地址，参见「剪映草稿接入边界」 |
