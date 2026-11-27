@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import type { IntroTemplate, Project, Scene } from "../lib/types";
 import { DEFAULT_SCRIPT_PROMPT } from "../lib/script-prompt";
+import { readLiveData, useLiveRefresh } from "../lib/use-live-refresh";
 import { MINIMAX_PRESETS } from "../lib/minimax";
 import { SEEDANCE_BASE_URL, SEEDANCE_MODEL } from "../lib/seedance";
 import { DEFAULT_DRAFT_PROMPT } from "../lib/draft-prompt";
@@ -58,6 +59,9 @@ export default function Home() {
   const [batchCurrentIndex, setBatchCurrentIndex] = useState(0);
   const [batchStepIndex, setBatchStepIndex] = useState(0);
   const [batchStepDetail, setBatchStepDetail] = useState("");
+  const projectSnapshot = useRef<Project | null>(null);
+  const projectWrites = useRef(0);
+  const projectWriteVersion = useRef(0);
   const apiKeyInput = useRef<HTMLInputElement>(null);
   const duration = useMemo(() => project.scenes.reduce((total, scene) => total + Number(scene.duration || 0), 0), [project]);
   const durationDisplay = useMemo(() => duration.toFixed(2).replace(/\.00$/, ""), [duration]);
@@ -69,19 +73,65 @@ export default function Home() {
 
   useEffect(() => {
     fetch("/api/config").then(response => response.json()).then(setModelConfig).catch(() => undefined);
-    fetch("/api/projects").then(response => response.json()).then(data => setLibrary(data.projects || [])).catch(() => undefined);
-    fetch("/api/intros").then(response => response.json()).then(data => {
-      const items = data.intros || [];
-      setIntros(items);
-      const selected = items.find((item: IntroTemplate) => item.isDefault) || items[0];
-      if (selected) setForm(current => ({ ...current, introTemplateId: selected.id }));
-    }).catch(() => undefined);
-    fetch("/api/intros?kind=bgm").then(response => response.json()).then(data => setBackgroundMusic(data.intros || [])).catch(() => undefined);
     const query = new URLSearchParams(window.location.search);
     if (query.get("model") === "1") setConfigOpen(true);
     const projectId = Number(query.get("project"));
     if (projectId > 0) openProject(projectId);
   }, []);
+
+  useLiveRefresh(async signal => {
+    await Promise.all([
+      readLiveData<{ projects: ProjectListItem[] }>("/api/projects", signal).then(({ projects }) => {
+        if (!signal.aborted) setLibrary(projects);
+      }),
+      readLiveData<{ intros: IntroTemplate[] }>("/api/intros", signal).then(({ intros: items }) => {
+        if (signal.aborted) return;
+        setIntros(items);
+        setForm(current => {
+          if (current.introTemplateId || project.id) return current;
+          const selected = items.find(item => item.isDefault) || items[0];
+          return selected ? { ...current, introTemplateId: selected.id } : current;
+        });
+      }),
+      readLiveData<{ intros: IntroTemplate[] }>("/api/intros?kind=bgm", signal).then(({ intros: items }) => {
+        if (!signal.aborted) setBackgroundMusic(items);
+      }),
+    ]);
+  }, !batchGenerating && !loading && !editingProject && !deletingProject);
+
+  const syncProject = Boolean(project.id && !loading && !generatingDraft && !generatingImageSceneId &&
+    !generatingVoiceSceneId && !editingImage && !imagePromptSceneId && !voiceEditSceneId && !draftPromptOpen);
+  useLiveRefresh(async signal => {
+    if (!project.id || projectWrites.current) return;
+    const writeVersion = projectWriteVersion.current;
+    const { project: remote } = await readLiveData<{ project: Project }>(`/api/projects?id=${project.id}`, signal);
+    if (signal.aborted || projectWrites.current || writeVersion !== projectWriteVersion.current) return;
+    const previous = projectSnapshot.current;
+    if (previous?.id !== remote.id) return;
+    if (JSON.stringify(previous) === JSON.stringify(remote)) return;
+    projectSnapshot.current = remote;
+    setProject(current => {
+      if (current.id !== remote.id) return current;
+      const scenes = remote.scenes.map(scene => {
+        const local = current.scenes.find(item => item.id === scene.id);
+        const baseline = previous?.scenes.find(item => item.id === scene.id);
+        if (!local || !baseline) return scene;
+        return {
+          ...scene,
+          ...(local.imagePrompt !== baseline.imagePrompt && { imagePrompt: local.imagePrompt }),
+          ...(local.narration !== baseline.narration && { narration: local.narration }),
+          ...(local.duration !== baseline.duration && { duration: local.duration }),
+          ...(local.speed !== baseline.speed && { speed: local.speed }),
+        };
+      });
+      return { ...remote, scenes };
+    });
+    if (remote.backgroundMusicId !== previous?.backgroundMusicId) {
+      setForm(current => ({ ...current, backgroundMusicId: remote.backgroundMusicId || 0 }));
+    }
+    setDraftPrompt(current => current === (previous?.draftPrompt || DEFAULT_DRAFT_PROMPT)
+      ? remote.draftPrompt || DEFAULT_DRAFT_PROMPT : current);
+  }, syncProject);
 
   useEffect(() => {
     const handleImageClick = (event: MouseEvent) => {
@@ -110,6 +160,7 @@ export default function Home() {
     const response = await fetch(`/api/projects?id=${id}`);
     const data = await response.json();
     if (!response.ok) { setNotice(data.error || "读取书籍解说失败"); return; }
+    projectSnapshot.current = data.project;
     setProject(data.project); setDraftPrompt(data.project.draftPrompt || DEFAULT_DRAFT_PROMPT); setForm(current => ({ ...current, introTemplateId: data.project.introTemplateId || current.introTemplateId, backgroundMusicId: data.project.backgroundMusicId || 0 })); setNotice(`已打开书籍解说 #${id}。`);
     setSelectedStep(2);
   }
@@ -253,6 +304,7 @@ export default function Home() {
         }
         throw new Error(data.error || "生成失败");
       }
+      projectSnapshot.current = data.project;
       setProject(data.project);
       setSelectedStep(2);
       setDraftPrompt(data.project.draftPrompt || DEFAULT_DRAFT_PROMPT);
@@ -268,7 +320,12 @@ export default function Home() {
 
   function persistAssets(next: Project) {
     if (!next.id) return;
-    fetch("/api/projects", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project: next }) }).catch(() => undefined);
+    projectWrites.current += 1;
+    projectWriteVersion.current += 1;
+    fetch("/api/projects", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project: next }) })
+      .then(response => { if (!response.ok) throw new Error("保存失败"); })
+      .catch(() => setNotice("项目素材保存失败。"))
+      .finally(() => { projectWrites.current -= 1; });
   }
 
   function selectBackgroundMusic(backgroundMusicId: number) {
@@ -390,7 +447,7 @@ export default function Home() {
       <div className="side-spacer" />
     </aside>
     <section className="project-index">
-      <div className="project-index-head"><div><div className="eyebrow">CREATORFLOW / BOOK EXPLAINERS</div><h1>书籍解说</h1><p>管理已经创建的书籍解说。</p></div><div className="book-actions"><button className="batch-generate-action" onClick={() => { setBatchOpen(true); setBatchNotice(""); setBatchTasks([]); }}>批量生成</button><a className="create-project-action" href="/create">＋ 新建书籍解说</a></div></div>
+      <div className="project-index-head"><div><div className="eyebrow">ai-creator-flow / BOOK EXPLAINERS</div><h1>书籍解说</h1><p>管理已经创建的书籍解说。</p></div><div className="book-actions"><button className="batch-generate-action" onClick={() => { setBatchOpen(true); setBatchNotice(""); setBatchTasks([]); }}>批量生成</button><a className="create-project-action" href="/create">＋ 新建书籍解说</a></div></div>
       <section className="library panel"><div className="section-title"><span>书</span><h2>书籍解说列表</h2><small className="project-count">共 {library.length} 个书籍解说</small></div>{projectActionNotice && <p className="project-action-notice">{projectActionNotice}</p>}{library.length ? <div className="library-list">{library.map(item => <div className="library-item project-row" key={item.id}><a className="project-row-main" href={`/create?project=${item.id}`}><span className="project-thumb">{item.bookTitle?.slice(0, 1) || "书"}</span><span className="project-meta"><strong>{item.bookTitle}</strong><small>{item.author || "作者待核实"} · {item.mood || "情绪待核实"}</small></span></a><time>{item.createdAt?.slice(0, 10) || ""}</time><div className="project-row-actions"><button onClick={() => { setEditingProject({ ...item }); setProjectActionNotice(""); }}>编辑</button><button className="delete" onClick={() => { setDeletingProject(item); setProjectActionNotice(""); }}>删除</button></div><a className="project-open" href={`/create?project=${item.id}`} aria-label={`打开${item.bookTitle}`}>›</a></div>)}</div> : <div className="project-empty"><span>▣</span><strong>还没有书籍解说</strong><small>点击“新建书籍解说”开始制作第一条视频</small></div>}</section>
     </section>
     {editingProject && <div className="config-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setEditingProject(null); }}><div className="project-edit-modal panel" role="dialog" aria-modal="true" aria-labelledby="project-edit-title"><button className="config-close" aria-label="关闭编辑" onClick={() => setEditingProject(null)}>×</button><div className="config-title"><span>✎</span><div><h3 id="project-edit-title">编辑书籍解说</h3><p>修改书籍解说的基本信息</p></div></div><label>书籍解说名称<input value={editingProject.bookTitle} onChange={event => setEditingProject(current => current ? { ...current, bookTitle: event.target.value } : current)} /></label><label>作者<input value={editingProject.author || ""} onChange={event => setEditingProject(current => current ? { ...current, author: event.target.value } : current)} placeholder="作者名称" /></label><label>核心情绪<input value={editingProject.mood || ""} onChange={event => setEditingProject(current => current ? { ...current, mood: event.target.value } : current)} placeholder="例如：治愈、成长" /></label>{projectActionNotice && <p className="project-action-notice">{projectActionNotice}</p>}<div className="config-actions"><button className="secondary" onClick={() => setEditingProject(null)}>取消</button><button onClick={updateProjectRecord}>保存修改</button></div></div></div>}

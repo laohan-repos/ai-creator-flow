@@ -3,7 +3,7 @@ import path from "node:path";
 
 const root = process.cwd();
 const docs = path.join(root, "docs");
-const required = ["CreatorFlow-需求文档.md", "设计稿"];
+const required = ["ai-creator-flow-需求文档.md", "设计稿"];
 const screenshots = [
   "01-项目管理.png",
   "02-编辑项目.png",

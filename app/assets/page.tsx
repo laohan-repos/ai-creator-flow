@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { readLiveData, useLiveRefresh } from "../../lib/use-live-refresh";
 import type { IntroTemplate } from "../../lib/types";
 
 type AssetKind = "intro" | "bgm";
@@ -24,7 +25,10 @@ export default function AssetsPage() {
     setItems(data.intros || []);
   }
 
-  useEffect(() => { load(kind).catch(() => setNotice("素材加载失败")); }, [kind]);
+  useLiveRefresh(async signal => {
+    const data = await readLiveData<{ intros: IntroTemplate[] }>(`/api/intros?kind=${kind}`, signal);
+    if (!signal.aborted) setItems(data.intros);
+  }, !busy && !deletingAsset);
 
   async function upload(file?: File) {
     if (!file) return;
@@ -80,8 +84,8 @@ export default function AssetsPage() {
   return <main className="app-shell assets-shell">
     <aside className="side-nav"><div className="brand"><span className="brand-mark"><img src="/brand/book-explainer-logo.png" alt="书籍解说" /></span><strong>书籍解说</strong></div><nav><a href="/"><span>▣</span>书籍解说</a><a className="active" href="/assets"><span>▱</span>素材库</a><a href="/create?model=1"><span>✦</span>模型</a></nav><div className="side-spacer" /></aside>
     <section className="assets-page">
-      <div className="project-index-head"><div><div className="eyebrow">CREATORFLOW / ASSETS</div><h1>素材库</h1><p>统一管理视频片头与背景音乐。</p></div></div>
-      <div className="asset-kind-tabs"><button className={kind === "intro" ? "active" : ""} onClick={() => { setKind("intro"); setNotice(""); }}>片头管理</button><button className={kind === "bgm" ? "active" : ""} onClick={() => { setKind("bgm"); setNotice(""); }}>背景音乐</button></div>
+      <div className="project-index-head"><div><div className="eyebrow">ai-creator-flow / ASSETS</div><h1>素材库</h1><p>统一管理视频片头与背景音乐。</p></div></div>
+      <div className="asset-kind-tabs"><button className={kind === "intro" ? "active" : ""} disabled={busy || Boolean(deletingAsset)} onClick={() => { if (kind !== "intro") setItems([]); setKind("intro"); setNotice(""); }}>片头管理</button><button className={kind === "bgm" ? "active" : ""} disabled={busy || Boolean(deletingAsset)} onClick={() => { if (kind !== "bgm") setItems([]); setKind("bgm"); setNotice(""); }}>背景音乐</button></div>
       <div className={`asset-create-grid ${isMusic ? "single" : ""}`}>
         <section className="asset-create-card panel"><div className="asset-card-title"><span>{isMusic ? "♫" : "↑"}</span><div><h2>上传{label}</h2><p>{isMusic ? "上传 MP3、M4A、WAV 等音频素材" : "上传已有 MP4、MOV 等视频素材"}</p></div></div><label>素材名称（可选）<input value={name} onChange={event => setName(event.target.value)} placeholder={`未命名${label}`} /></label><label className="asset-upload-button">{busy ? "处理中…" : `选择${label}${isMusic ? "文件" : "视频"}`}<input type="file" accept={isMusic ? "audio/*" : "video/*"} disabled={busy} onChange={event => { const file = event.target.files?.[0]; event.currentTarget.value = ""; upload(file); }} /></label></section>
         {!isMusic && <section className="asset-create-card seedance-card panel"><div className="asset-card-title"><span>✦</span><div><h2>Seedance 生成{label}</h2><p>使用模型配置中的 Seedance 视频能力</p></div></div><label>素材名称（可选）<input value={name} onChange={event => setName(event.target.value)} placeholder={`Seedance ${label}`} /></label><label>生成方式<select value={preset ? "fruit_tea" : "custom"} onChange={event => setPreset(event.target.value === "fruit_tea")}><option value="custom">自定义竖屏片头</option><option value="fruit_tea">果茶多模态示例（横屏、11 秒、有声）</option></select></label>{!preset && <><label>视频提示词<textarea value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={`描述需要生成的${label}画面、镜头运动和视觉风格`} /></label><label>时长（2–12 秒）<input type="number" min="2" max="12" value={duration} onChange={event => setDuration(Number(event.target.value))} /></label></>}<button className="seedance-generate" disabled={busy} onClick={generateWithSeedance}>{busy ? "处理中…" : `生成${label}`}</button></section>}

@@ -1,12 +1,12 @@
-# CreatorFlow 开发规则
+# ai-creator-flow 开发规则
 
 ## 项目定位
 
-CreatorFlow 是本地运行的书籍短视频生产工具。当前参考实现使用 Next.js 15、React 19、TypeScript 和 Node.js 内置 SQLite，将脚本、图片、配音、素材和剪映草稿串成四步工作流。
+ai-creator-flow 是本地运行的书籍短视频生产工具。当前参考实现使用 Next.js 15、React 19、TypeScript 和 Node.js 内置 SQLite，将脚本、图片、配音、素材和剪映草稿串成四步工作流。
 
 ## 工作方式
 
-- 修改前先阅读 `docs/CreatorFlow-需求文档.md`、查看 `docs/设计稿/` 中对应页面的图片和相关代码；一次聚焦一个模块。
+- 修改前先阅读 `docs/ai-creator-flow-需求文档.md`、查看 `docs/设计稿/` 中对应页面的图片和相关代码；一次聚焦一个模块。
 - 保留用户已有改动，不重写无关文件。
 - 不使用假图片、假音频、假草稿链接伪装成功结果。
 - 外部服务未配置或调用失败时，返回明确的中文错误。

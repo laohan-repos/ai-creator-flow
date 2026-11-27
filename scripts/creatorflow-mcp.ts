@@ -7,7 +7,7 @@ import type { Project } from "../lib/types.ts";
 
 const base = new URL(process.env.CREATORFLOW_URL || "http://127.0.0.1:3000");
 if (!["http:", "https:"].includes(base.protocol) || !["127.0.0.1", "localhost", "[::1]"].includes(base.hostname)) {
-  throw new Error("CREATORFLOW_URL 必须指向本机 CreatorFlow 服务");
+  throw new Error("CREATORFLOW_URL 必须指向本机 ai-creator-flow 服务");
 }
 
 async function request(path: string, method = "GET", body?: object) {
@@ -22,7 +22,7 @@ async function request(path: string, method = "GET", body?: object) {
         : body && { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
     });
   } catch {
-    throw new Error("CreatorFlow 请求失败或超时，请确认本地服务正在运行并检查项目状态");
+    throw new Error("ai-creator-flow 请求失败或超时，请确认本地服务正在运行并检查项目状态");
   }
   return response;
 }
@@ -31,7 +31,7 @@ async function api<T>(path: string, method?: string, body?: object): Promise<T> 
   const response = await request(path, method, body);
   const data = await response.json().catch(() => undefined);
   if (!response.ok || data === undefined) {
-    throw new Error(data?.error || `CreatorFlow 返回异常响应（HTTP ${response.status}）`);
+    throw new Error(data?.error || `ai-creator-flow 返回异常响应（HTTP ${response.status}）`);
   }
   return data as T;
 }
@@ -107,7 +107,7 @@ tool("delete_project", "永久删除项目。须由用户明确确认。", { pro
 });
 
 tool("list_assets", "查询片头、片尾或背景音乐，默认片头。", { kind }, [], a => api(`/api/intros?kind=${a.kind ?? "intro"}`));
-tool("upload_asset", "将明确指定的本地音视频文件上传到 CreatorFlow 素材库。", {
+tool("upload_asset", "将明确指定的本地音视频文件上传到 ai-creator-flow 素材库。", {
   filePath: string, mimeType: string, kind, name: string,
 }, ["filePath", "mimeType", "kind"], async a => {
   const filePath = String(a.filePath);
@@ -248,7 +248,7 @@ async function dispatch(message: RpcRequest): Promise<RpcResult> {
         protocolVersion: ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"].includes(message.params?.protocolVersion ?? "")
           ? message.params?.protocolVersion : "2025-11-25",
         capabilities: { tools: {} },
-        serverInfo: { name: "creatorflow", version: "0.1.0" },
+        serverInfo: { name: "ai-creator-flow", version: "0.1.0" },
         instructions: "先查询模型和素材。制作一本书时先生成脚本，再依次保存 s2–s6 的配图、s0–s6 的配音，最后生成草稿。批量制作时逐本执行，失败时报告项目 ID 和失败步骤。",
       } };
     case "ping":
